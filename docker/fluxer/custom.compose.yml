@@ -1,0 +1,75 @@
+services:
+  tailscale:
+    image: tailscale/tailscale:latest
+    container_name: tailscale-fluxer
+    hostname: fluxer
+    environment:
+      - TS_AUTHKEY=tskey-auth-<TAILSCALE_AUTHENTICATION_KEY>
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_USERSPACE=false
+      - TS_ENABLE_HEALTH_CHECK=true
+      - TS_LOCAL_ADDR_PORT=127.0.0.1:41234
+      - TS_ACCEPT_DNS=false
+      - TS_AUTH_ONCE=true
+    networks:
+      - fluxer
+    volumes:
+      - ./config:/config
+      - ./ts/state:/var/lib/tailscale
+      - ./tailscale/tmp:/tmp
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - net_admin
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:41234/healthz"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: always
+
+  tailscale-caddy:
+    image: caddy:latest
+    network_mode: service:tailscale
+    container_name: tailscale-caddy-fluxer
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=America/New_York
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - ./site:/srv
+      - ./caddy_data:/data
+      - ./caddy_config:/config
+      - ./tailscale/tmp:/var/run/tailscale
+    depends_on:
+      tailscale:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: always
+
+  tailscale-livekit-tcp:
+    image: alpine/socat:latest
+    network_mode: service:tailscale
+    container_name: tailscale-livekit-tcp-fluxer
+    command: "TCP-LISTEN:7881,fork,reuseaddr TCP:livekit:7881"
+    depends_on:
+      tailscale:
+        condition: service_healthy
+    restart: always
+
+  tailscale-livekit-udp:
+    image: alpine/socat:latest
+    network_mode: service:tailscale
+    container_name: tailscale-livekit-udp-fluxer
+    command: "-T 60 UDP-LISTEN:7882,fork,reuseaddr UDP:livekit:7882"
+    depends_on:
+      tailscale:
+        condition: service_healthy
+    restart: always
