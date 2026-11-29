@@ -1,0 +1,3 @@
+fluxer.<TAILNET>.ts.net {
+    reverse_proxy http://edge:8080
+}
