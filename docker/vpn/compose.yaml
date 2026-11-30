@@ -1,0 +1,126 @@
+services:
+  gluetun:
+    container_name: gluetun-${SERVICE}
+    image: qmcgaw/gluetun:latest
+    environment:
+      VPN_SERVICE_PROVIDER: "custom"
+      VPN_TYPE: "wireguard"
+      WIREGUARD_PRIVATE_KEY: ${PRIVATE_KEY}
+      WIREGUARD_ADDRESSES: ${ADDRESSES}
+      WIREGUARD_PUBLIC_KEY: ${PUBLIC_KEY}
+      WIREGUARD_ENDPOINT_IP: ${ENDPOINT_IP}
+      WIREGUARD_ENDPOINT_PORT: ${ENDPOINT_PORT}
+      WIREGUARD_IMPLEMENTATION: "kernelspace"
+      WIREGUARD_MTU: "1320"
+      WIREGUARD_PERSISTENT_KEEPALIVE_INTERVAL: ${KEEPALIVE_INTERVAL}
+      DNS_UPSTREAM_RESOLVER_TYPE: "plain"
+      DNS_UPSTREAM_PLAIN_ADDRESSES: ${UPSTREAM_DNS}
+      TZ: ${TIMEZONE}
+    networks:
+      vpn:
+        ipv4_address: 172.31.0.2
+    volumes:
+      - ./config/gluetun:/gluetun
+    configs:
+      - source: gluetun-rules
+        target: /iptables/post-rules.txt
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv4.conf.all.src_valid_mark: 1
+      net.ipv6.conf.all.forwarding: 1
+
+  tailscale:
+    container_name: tailscale-${SERVICE}
+    image: tailscale/tailscale:latest
+    dns:
+      - 172.31.0.2
+    dns_search: "."
+    ports:
+      - "${TS_PORT}:${TS_PORT}/udp"
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY}
+      TS_HOSTNAME: ${SERVICE}
+      TS_STATE_DIR: "/var/lib/tailscale"
+      TS_EXTRA_ARGS: "--advertise-exit-node"
+      TS_TAILSCALED_EXTRA_ARGS: "--port=${TS_PORT}"
+      TS_USERSPACE: "false"
+    networks:
+      vpn:
+        ipv4_address: 172.31.0.3
+    volumes:
+      - ./config/tailscale:/var/lib/tailscale
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    entrypoint: /bin/sh /tailscale_wrapper.sh
+    configs:
+      - source: tailscale-wrapper
+        target: /tailscale_wrapper.sh
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv4.conf.all.src_valid_mark: 1
+      net.ipv6.conf.all.forwarding: 1
+
+configs:
+  gluetun-rules:
+    content: |
+      iptables -I FORWARD 1 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+      iptables -I FORWARD 2 -i eth0 -o tun0 -j ACCEPT
+      iptables -I FORWARD 3 -i tun0 -o eth0 -j ACCEPT
+      iptables -t nat -A POSTROUTING -o tun0 -j MASQUERADE
+
+  tailscale-wrapper:
+    content: |
+      #!/bin/sh
+
+      set -e
+
+      cleanup() {
+        echo "[wrapper]: Received shutdown signal, stopping daemon..."
+        kill -TERM $$BOOT_PID 2>/dev/null || true
+        wait $$BOOT_PID 2>/dev/null || true
+        exit 0
+      }
+
+      trap cleanup EXIT TERM INT QUIT
+
+      echo "[wrapper]: Starting containerboot"
+      /usr/local/bin/containerboot 2>&1 &
+      BOOT_PID=$$!
+
+      echo "[wrapper]: waiting for tailscale"
+      until tailscale status >/dev/null 2>&1; do sleep 1; done
+
+      echo "[wrapper]: waiting for routing on tailscale0"
+      # if you don't have any node running 24/7, just a `sleep 10` would do
+      until ping -c 1 -W 2 "100.100.100.100" >/dev/null 2>&1; do sleep 1; done
+
+      ip route add default via 172.31.0.1 dev eth0 table 100
+      ip route add 172.31.0.0/16 dev eth0 proto kernel scope link src 172.31.0.3 table 100
+      ip rule add from all fwmark 0x80000/0xff0000 lookup 100 pref 4200
+      ip route replace default via 172.31.0.2 dev eth0
+      iptables -t nat -I POSTROUTING 1 -o eth0 -j MASQUERADE
+      echo "[wrapper]: applied forwarding rules"
+
+      echo "[wrapper]: running tailscale netcheck, on the house"
+      tailscale netcheck
+
+      wait $$BOOT_PID
+
+networks:
+  vpn:
+    name: _vpn
+    ipam:
+      config:
+        - subnet: 172.31.0.0/16
+          gateway: 172.31.0.1
