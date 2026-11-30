@@ -1,0 +1,97 @@
+configs:
+  ts-serve:
+    content: |
+      {
+        "TCP": {
+          "443": { "HTTPS": true }
+        },
+        "Web": {
+          "$${TS_CERT_DOMAIN}:443": {
+            "Handlers": {
+              "/": { "Proxy": "http://127.0.0.1:8080" },
+              "/webdav": { "Proxy": "http://127.0.0.1:10080" }
+            }
+          }
+        },
+        "AllowFunnel": {
+          "$${TS_CERT_DOMAIN}:443": false
+        }
+      }
+
+services:
+  tailscale:
+    image: tailscale/tailscale:latest
+    container_name: tailscale-${SERVICE}
+    hostname: ${SERVICE}
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY}
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_SERVE_CONFIG=/config/serve.json
+      - TS_USERSPACE=false
+      - TS_ENABLE_HEALTH_CHECK=true
+      - TS_LOCAL_ADDR_PORT=127.0.0.1:41234
+      - TS_AUTH_ONCE=true
+    configs:
+      - source: ts-serve
+        target: /config/serve.json
+    volumes:
+      - ./config:/config
+      - ./ts/state:/var/lib/tailscale
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - net_admin
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:41234/healthz"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: always
+
+  rclone:
+    image: rclone/rclone:latest
+    network_mode: service:tailscale
+    container_name: rclone-${SERVICE}
+    volumes:
+      - ./rclone-config:/config/rclone
+      - ./rclone-cache:/var/cache/rclone
+      - /mnt/${SERVICE}-pool:/mnt/${SERVICE}-pool:shared
+    depends_on:
+      tailscale:
+        condition: service_healthy
+    devices:
+      - /dev/fuse
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - apparmor:unconfined
+    command: "mount secure_pool: /mnt/${SERVICE}-pool --allow-other --allow-non-empty --vfs-cache-mode full --vfs-cache-max-size 15G --vfs-cache-max-age 1h --cache-dir=/var/cache/rclone"
+    healthcheck:
+      test: ["CMD-SHELL", "mountpoint -q /mnt/${SERVICE}-pool || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: always
+
+  sftpgo:
+    image: drakkan/sftpgo:latest
+    user: "0:0"
+    network_mode: service:tailscale
+    container_name: sftpgo-${SERVICE}
+    environment:
+      - SFTPGO_WEBDAVD__BINDINGS__0__PORT=10080
+    volumes:
+      - ./sftpgo-data:/var/lib/sftpgo
+      - /mnt/${SERVICE}-pool:/mnt/${SERVICE}-pool:shared
+    depends_on:
+      rclone:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: always
