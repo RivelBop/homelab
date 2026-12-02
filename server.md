@@ -18,7 +18,7 @@ Click [here](https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13
 
 Once you install the ISO, you will need to plug in a USB stick to flash the installer ISO into. This process will clear any data stored in your USB stick, so be sure to save any important information you may have on there. I recommend installing a software like [Balena Etcher](https://etcher.balena.io/) to flash the stick. Install it, open it, select `Flash from file` and choose the ISO you downloaded from the file selector, select `Select target` and set your target to your USB stick, and finally select `Flash!`. Once the process is complete, you are free to close the software and take out your USB stick.
 
-Before we actually install Debian on your server machine, make sure to **backup any important data** it may have on it. Thoroughly check the files and directories on your system, if you miss something and don't back it up, **IT WILL BE LOST FOREVER**. Files like game saves, important documents (banking, bills, etc), passwords, browser data (history, bookmarks, etc), SSH keys, and more can be lost.
+Before you actually install Debian on your server machine, make sure to **backup any important data** you may have on it. Thoroughly check the files and directories on your system, if you miss something and don't back it up, **IT WILL BE LOST FOREVER**. Files like game saves, important documents (banking, bills, etc), passwords, browser data (history, bookmarks, etc), SSH keys, and more can be lost.
 
 With your USB stick flashed and your system files backed up, you are now ready to install Debian!
 
@@ -46,3 +46,7 @@ When going through the installer, here are the settings that I would recommend:
 Once you go through the Debian installer, you should be rebooted into your Debian server environment! Feel free to take out your USB stick as it is no longer necessary!
 
 ## 2. Configuring Debian
+
+Before properly configuring your server, you should open your router's admin panel in your browser (using addresses `192.168.1.1` or `192.168.0.1`), head over to your `DHCP` settings, and provide your server with a static lease, which is used to assign a fixed IP address to your server (ex: `192.168.1.10`). This will make it more convenient for you to remotely access your server via SSH and open your self-hosted web services on your local network. Make sure to restart your server by running `sudo reboot` and ensure your static lease is working by calling `ip a` and checking if `YOUR_STATIC_IP/24` (ex: `192.168.1.10/24`) is present.
+
+You can now remotely access your server via SSH using the static IP address you provided to it. If possible, I recommend taking another desktop machine, opening your terminal, and accessing the server by calling `ssh USERNAME@SERVER_IP_ADDRESS` (ex: `ssh server@192.168.1.10`). You should be asked for the user's password, type it in and you should now be let into your server. By using SSH on your other machine, you can open this guide on the same machine, allowing you to copy and paste upcoming commands and any public SSH keys you will be using to access the server.
