@@ -6,7 +6,7 @@ This repo features parts of my homelab stack:
 
 * [Custom server scripts](scripts/) that I wrote.
 
-* My Linux server setup (WIP).
+* [My Linux server setup](server.md).
 
 Feel free to use or learn from anything you find here.
 
